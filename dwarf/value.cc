@@ -10,9 +10,158 @@ using namespace std;
 
 DWARFPP_BEGIN_NAMESPACE
 
+static section_offset
+indexed_list_offset(const unit *cu, section_type type,
+                    section_offset offsets_base, uint64_t index)
+{
+        auto sec = cu->get_dwarf().get_section(type);
+        const format fmt = cu->data()->fmt;
+        const section_offset header_size =
+                fmt == format::dwarf64 ? 20 : 12;
+        const unsigned offset_size = fmt == format::dwarf64 ? 8 : 4;
+
+        if (offsets_base < header_size)
+                throw format_error("invalid indexed list table base");
+
+        const section_offset contribution_offset = offsets_base - header_size;
+        if (contribution_offset >= sec->size())
+                throw format_error("indexed list table is out of bounds");
+        cursor contribution_cur(sec, contribution_offset);
+        auto contribution = contribution_cur.subsection();
+        cursor header(contribution);
+        header.skip_initial_length();
+
+        if (contribution->fmt != fmt)
+                throw format_error("indexed list table format mismatch");
+        if (header.fixed<uhalf>() != 5)
+                throw format_error("indexed list table is not DWARF5");
+        header.fixed<ubyte>();
+        header.fixed<ubyte>();
+        uint32_t offset_count = header.fixed<uint32_t>();
+
+        if (header.get_section_offset() != header_size ||
+            contribution_offset + header_size != offsets_base)
+                throw format_error("invalid indexed list table header");
+        if (index >= offset_count)
+                throw format_error("indexed list offset out of bounds");
+        if (offset_count >
+            (contribution->size() - header.get_section_offset()) / offset_size)
+                throw format_error(
+                        "indexed list offset table exceeds contribution");
+
+        cursor offset_cur(
+                contribution,
+                header.get_section_offset() + index * offset_size);
+        section_offset relative_offset = offset_size == 4
+                ? offset_cur.fixed<uint32_t>()
+                : offset_cur.fixed<uint64_t>();
+        section_offset table_size = offset_count * offset_size;
+        section_offset bytes_after_base =
+                contribution->size() - header.get_section_offset();
+        if (relative_offset < table_size ||
+            relative_offset >= bytes_after_base)
+                throw format_error(
+                        "indexed list offset is outside contribution");
+        return offsets_base + relative_offset;
+}
+
+static shared_ptr<section>
+address_table(const unit *cu, section_offset entries_base)
+{
+        auto sec = cu->get_dwarf().get_section(section_type::addr);
+        const format fmt = cu->data()->fmt;
+        const section_offset header_size =
+                fmt == format::dwarf64 ? 16 : 8;
+
+        if (entries_base < header_size)
+                throw format_error("invalid address table base");
+
+        const section_offset contribution_offset = entries_base - header_size;
+        if (contribution_offset >= sec->size())
+                throw format_error("address table is out of bounds");
+        cursor contribution_cur(sec, contribution_offset);
+        auto contribution = contribution_cur.subsection();
+        cursor header(contribution);
+        header.skip_initial_length();
+
+        if (contribution->fmt != fmt)
+                throw format_error("address table format mismatch");
+        if (header.fixed<uhalf>() != 5)
+                throw format_error("address table is not DWARF5");
+        unsigned addr_size = header.fixed<ubyte>();
+        unsigned segment_selector_size = header.fixed<ubyte>();
+        if (header.get_section_offset() != header_size ||
+            contribution_offset + header_size != entries_base)
+                throw format_error("invalid address table header");
+        if (addr_size != 1 && addr_size != 2 &&
+            addr_size != 4 && addr_size != 8)
+                throw format_error("unsupported address table address size");
+
+        auto sized = sec->slice(
+                0, contribution_offset + contribution->size(),
+                fmt, addr_size);
+        sized->segment_selector_size = segment_selector_size;
+        return sized;
+}
+
+static shared_ptr<section>
+range_list_table(const unit *cu, section_offset list_offset)
+{
+        auto sec = cu->get_dwarf().get_section(section_type::rnglists);
+        section_offset contribution_offset = 0;
+
+        while (contribution_offset < sec->size()) {
+                cursor contribution_cur(sec, contribution_offset);
+                auto contribution = contribution_cur.subsection();
+                cursor header(contribution);
+                header.skip_initial_length();
+
+                if (header.fixed<uhalf>() != 5)
+                        throw format_error("range list table is not DWARF5");
+                unsigned addr_size = header.fixed<ubyte>();
+                unsigned segment_selector_size = header.fixed<ubyte>();
+                uint32_t offset_count = header.fixed<uint32_t>();
+                unsigned offset_size =
+                        contribution->fmt == format::dwarf64 ? 8 : 4;
+                if (offset_count >
+                    (contribution->size() - header.get_section_offset()) /
+                            offset_size)
+                        throw format_error(
+                                "range list offset table exceeds contribution");
+                section_offset lists_begin =
+                        contribution_offset +
+                        header.get_section_offset() +
+                        offset_count * offset_size;
+                section_offset contribution_end =
+                        contribution_offset + contribution->size();
+
+                if (list_offset >= lists_begin &&
+                    list_offset < contribution_end) {
+                        if (addr_size != 1 && addr_size != 2 &&
+                            addr_size != 4 && addr_size != 8)
+                                throw format_error(
+                                        "unsupported range list address size");
+                        if (segment_selector_size != 0)
+                                throw format_error(
+                                        "segmented range lists are not supported");
+
+                        auto table = sec->slice(
+                                0, contribution_end,
+                                contribution->fmt, addr_size);
+                        table->segment_selector_size =
+                                segment_selector_size;
+                        return table;
+                }
+
+                contribution_offset = contribution_end;
+        }
+
+        throw format_error("range list offset is outside all contributions");
+}
+
 value::value(const unit *cu,
-             DW_AT name, DW_FORM form, type typ, section_offset offset)
-        : cu(cu), form(form), typ(typ), offset(offset) {
+             DW_AT name, DW_FORM form, type typ, section_offset offset, int64_t implicit_val)
+        : cu(cu), form(form), typ(typ), offset(offset), m_implicit_val(implicit_val) {
         if (form == DW_FORM::indirect)
                 resolve_indirect(name);
 }
@@ -26,11 +175,47 @@ value::get_section_offset() const
 taddr
 value::as_address() const
 {
-        if (form != DW_FORM::addr)
-                throw value_type_mismatch("cannot read " + to_string(typ) + " as address");
+        if (form == DW_FORM::addr) {
+                cursor cur(cu->data(), offset);
+                return cur.address();
+        }
 
-        cursor cur(cu->data(), offset);
-        return cur.address();
+        if (form == DW_FORM::addrx || form == DW_FORM::addrx1 || 
+            form == DW_FORM::addrx2 || form == DW_FORM::addrx3 || 
+            form == DW_FORM::addrx4) {
+                
+                cursor cur(cu->data(), offset);
+                uint64_t index;
+                if (form == DW_FORM::addrx) index = cur.uleb128();
+                else if (form == DW_FORM::addrx1) index = cur.fixed<uint8_t>();
+                else if (form == DW_FORM::addrx2) index = cur.fixed<uint16_t>();
+                else if (form == DW_FORM::addrx3) {
+                        uint32_t v = cur.fixed<uint8_t>();
+                        v |= cur.fixed<uint8_t>() << 8;
+                        v |= cur.fixed<uint8_t>() << 16;
+                        index = v;
+                }
+                else index = cur.fixed<uint32_t>();
+
+                die d = cu->root();
+                if (!d.has(DW_AT::addr_base))
+                        throw format_error("DW_FORM_addrx used without DW_AT_addr_base");
+                section_offset base = d[DW_AT::addr_base].as_sec_offset();
+
+                auto addr_sec = address_table(cu, base);
+                if (addr_sec->segment_selector_size != 0)
+                        throw format_error(
+                                "segmented .debug_addr tables are not supported");
+                if (base > addr_sec->size() ||
+                    index >= (addr_sec->size() - base) / addr_sec->addr_size)
+                        throw format_error("address index out of bounds");
+
+                cursor acur(
+                        addr_sec, base + index * addr_sec->addr_size);
+                return acur.address();
+        }
+
+        throw value_type_mismatch("cannot read " + to_string(typ) + " as address");
 }
 
 const void *
@@ -96,6 +281,8 @@ value::as_sconstant() const
                 return cur.fixed<int64_t>();
         case DW_FORM::sdata:
                 return cur.sleb128();
+        case DW_FORM::implicit_const:
+                return m_implicit_val;
         default:
                 throw value_type_mismatch("cannot read " + to_string(typ) + " as sconstant");
         }
@@ -153,9 +340,20 @@ value::as_rangelist() const
         // address.
         die cudie = cu->root();
         taddr cu_low_pc = cudie.has(DW_AT::low_pc) ? at_low_pc(cudie) : 0;
-        auto sec = cu->get_dwarf().get_section(section_type::ranges);
+        const bool dwarf5 = cu->get_version() >= 5;
+        auto sec = dwarf5
+                ? range_list_table(cu, off)
+                : cu->get_dwarf().get_section(section_type::ranges);
+        shared_ptr<section> addr_sec;
+        section_offset addr_base = 0;
+        if (dwarf5 && cudie.has(DW_AT::addr_base)) {
+                addr_base = cudie[DW_AT::addr_base].as_sec_offset();
+                addr_sec = address_table(cu, addr_base);
+        }
         auto cusec = cu->data();
-        return rangelist(sec, off, cusec->addr_size, cu_low_pc);
+        return rangelist(
+                sec, off, dwarf5 ? sec->addr_size : cusec->addr_size,
+                cu_low_pc, addr_sec, addr_base);
 }
 
 die
@@ -245,6 +443,51 @@ value::as_cstr(size_t *size_out) const
                 cursor scur(cu->get_dwarf().get_section(section_type::str), off);
                 return scur.cstr(size_out);
         }
+        case DW_FORM::line_strp: {
+                section_offset off = cur.offset();
+                cursor scur(cu->get_dwarf().get_section(section_type::line_str), off);
+                return scur.cstr(size_out);
+        }
+        case DW_FORM::strp_sup:
+                // DWARF5 supplementary object files / split DWARF.
+                // We don't currently support resolving supplementary strings,
+                // so treat this form as "string unavailable" rather than throwing.
+                if (size_out)
+                        *size_out = 0;
+                return "";
+        case DW_FORM::strx:
+        case DW_FORM::strx1:
+        case DW_FORM::strx2:
+        case DW_FORM::strx3:
+        case DW_FORM::strx4: {
+                uint64_t index;
+                if (form == DW_FORM::strx) index = cur.uleb128();
+                else if (form == DW_FORM::strx1) index = cur.fixed<uint8_t>();
+                else if (form == DW_FORM::strx2) index = cur.fixed<uint16_t>();
+                else if (form == DW_FORM::strx3) {
+                        uint32_t v = cur.fixed<uint8_t>();
+                        v |= cur.fixed<uint8_t>() << 8;
+                        v |= cur.fixed<uint8_t>() << 16;
+                        index = v;
+                }
+                else index = cur.fixed<uint32_t>();
+
+                die d = cu->root();
+                if (!d.has(DW_AT::str_offsets_base))
+                        throw format_error("DW_FORM_strx used without DW_AT_str_offsets_base");
+                section_offset base = d[DW_AT::str_offsets_base].as_sec_offset();
+
+                auto str_offsets = cu->get_dwarf().get_section(section_type::str_offsets);
+                unsigned offset_size = (cu->data()->fmt == format::dwarf64) ? 8 : 4;
+                cursor scur(str_offsets, base + index * offset_size);
+                
+                section_offset str_off;
+                if (offset_size == 4) str_off = scur.fixed<uint32_t>();
+                else str_off = scur.fixed<uint64_t>();
+                
+                cursor str_cur(cu->get_dwarf().get_section(section_type::str), str_off);
+                return str_cur.cstr(size_out);
+        }
         default:
                 throw value_type_mismatch("cannot read " + to_string(typ) + " as string");
         }
@@ -263,6 +506,24 @@ value::as_sec_offset() const
                 return cur.fixed<uint64_t>();
         case DW_FORM::sec_offset:
                 return cur.offset();
+        case DW_FORM::loclistx: {
+                uint64_t index = cur.uleb128();
+                die d = cu->root();
+                if (!d.has(DW_AT::loclists_base))
+                        throw format_error("DW_FORM_loclistx used without DW_AT_loclists_base");
+                section_offset base = d[DW_AT::loclists_base].as_sec_offset();
+                return indexed_list_offset(
+                        cu, section_type::loclists, base, index);
+        }
+        case DW_FORM::rnglistx: {
+                uint64_t index = cur.uleb128();
+                die d = cu->root();
+                if (!d.has(DW_AT::rnglists_base))
+                        throw format_error("DW_FORM_rnglistx used without DW_AT_rnglists_base");
+                section_offset base = d[DW_AT::rnglists_base].as_sec_offset();
+                return indexed_list_offset(
+                        cu, section_type::rnglists, base, index);
+        }
         default:
                 throw value_type_mismatch("cannot read " + to_string(typ) + " as sec_offset");
         }
@@ -329,6 +590,8 @@ to_string(const value &v)
         }
         case value::type::string:
                 return v.as_string();
+        case value::type::sec_offset:
+                return "<sec_offset 0x" + to_hex(v.as_sec_offset()) + ">";
         }
         return "<unexpected value type " + to_string(v.get_type()) + ">";
 }

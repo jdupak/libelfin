@@ -1,10 +1,13 @@
-cmake_minimum_required(VERSION 3.5)
+cmake_minimum_required(VERSION 3.14)
 project(libelfin CXX)
 
 if(NOT CMAKE_CXX_STANDARD)
     set(CMAKE_CXX_STANDARD 14)
 endif()
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# Required for pthreads
+find_package(Threads REQUIRED)
 
 find_package(PythonInterp 3 REQUIRED)
 
@@ -58,3 +61,20 @@ endif()
 
 target_include_directories(elf++ PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(dwarf++ PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+# =============================================================================
+# Optional components
+# =============================================================================
+
+option(BUILD_TESTING "Build tests" ON)
+option(BUILD_FUZZER "Build DWARF5 fuzzing harness (requires clang with libFuzzer)" OFF)
+option(BUILD_EXAMPLES "Build example programs" OFF)
+
+if(BUILD_EXAMPLES)
+    add_subdirectory(examples)
+endif()
+
+if(BUILD_TESTING)
+    enable_testing()
+    add_subdirectory(test)
+endif()

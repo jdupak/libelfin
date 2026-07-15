@@ -55,13 +55,17 @@ struct section
         const format fmt;
         const byte_order ord;
         unsigned addr_size;
+        uint8_t segment_selector_size;
+        std::shared_ptr<section> addr_sec;
+        section_offset addr_base;
 
         section(section_type type, const void *begin,
                 section_length length,
                 byte_order ord, format fmt = format::unknown,
                 unsigned addr_size = 0)
                 : type(type), begin((char*)begin), end((char*)begin + length),
-                  fmt(fmt), ord(ord), addr_size(addr_size) { }
+                  fmt(fmt), ord(ord), addr_size(addr_size),
+                  segment_selector_size(0), addr_base(0) { }
 
         section(const section &o) = default;
 
@@ -69,15 +73,22 @@ struct section
                                        format fmt = format::unknown,
                                        unsigned addr_size = 0)
         {
+                if (start > size())
+                        throw format_error("section slice is out of bounds");
                 if (fmt == format::unknown)
                         fmt = this->fmt;
                 if (addr_size == 0)
                         addr_size = this->addr_size;
 
-                return std::make_shared<section>(
+                section_length remaining = size() - start;
+                auto result = std::make_shared<section>(
                         type, begin+start,
-                        std::min(len, (section_length)(end-begin)),
+                        std::min(len, remaining),
                         ord, fmt, addr_size);
+                result->segment_selector_size = segment_selector_size;
+                result->addr_sec = addr_sec;
+                result->addr_base = addr_base;
+                return result;
         }
 
         size_t size() const
@@ -220,6 +231,30 @@ private:
 };
 
 /**
+ * Advanced cursor that can resolve cross-section references.
+ * Used for forms like DW_FORM::line_strp that reference other sections.
+ */
+class dwarf_cursor : public cursor
+{
+public:
+        dwarf_cursor(const dwarf &file, const std::shared_ptr<section> sec,
+                     section_offset offset = 0)
+                : cursor(sec, offset), m_dwarf(file)
+        { }
+
+        using cursor::cstr;
+
+        /**
+         * Read a string from a section based on the form type.
+         * Handles strp (from .debug_str) and line_strp (from .debug_line_str).
+         */
+        const char *cstr(DW_FORM form);
+
+protected:
+        const dwarf &m_dwarf;
+};
+
+/**
  * An attribute specification in an abbrev.
  */
 struct attribute_spec
@@ -230,7 +265,10 @@ struct attribute_spec
         // Computed information
         value::type type;
 
-        attribute_spec(DW_AT name, DW_FORM form);
+        // DW_FORM_implicit_const value stored in the abbreviation.
+        int64_t val;
+
+        attribute_spec(DW_AT name, DW_FORM form, int64_t val = 0);
 };
 
 typedef std::uint64_t abbrev_code;

@@ -81,17 +81,22 @@ public:
 enum class section_type
 {
         abbrev,
+        addr, // DWARF5
         aranges,
         frame,
         info,
         line,
+        line_str,
         loc,
         macinfo,
         pubnames,
         pubtypes,
         ranges,
         str,
+        str_offsets, // DWARF5
         types,
+        loclists, // DWARF5
+        rnglists, // DWARF5
 };
 
 std::string
@@ -228,6 +233,11 @@ public:
          * section (.debug_info or .debug_types).
          */
         section_offset get_section_offset() const;
+
+        /**
+         * \internal Return the DWARF version of this unit.
+         */
+        uhalf get_version() const;
 
         /**
          * Return the root DIE of this unit.  For a compilation unit,
@@ -561,7 +571,8 @@ public:
                 mac,
                 rangelist,
                 reference,
-                string
+                string,
+                sec_offset, // Generic section offset
         };
 
         /**
@@ -705,7 +716,7 @@ private:
         friend class die;
 
         value(const unit *cu,
-              DW_AT name, DW_FORM form, type typ, section_offset offset);
+              DW_AT name, DW_FORM form, type typ, section_offset offset, int64_t implicit_val = 0);
 
         void resolve_indirect(DW_AT name);
 
@@ -713,6 +724,7 @@ private:
         DW_FORM form;
         type typ;
         section_offset offset;
+        int64_t m_implicit_val;
 };
 
 std::string
@@ -920,6 +932,15 @@ public:
                   unsigned cu_addr_size, taddr cu_low_pc);
 
         /**
+         * \internal Construct a DWARF5 range list with an associated
+         * address table for indexed range-list entries.
+         */
+        rangelist(const std::shared_ptr<section> &sec, section_offset off,
+                  unsigned cu_addr_size, taddr cu_low_pc,
+                  const std::shared_ptr<section> &addr_sec,
+                  section_offset addr_base);
+
+        /**
          * Construct a range list from a sequence of {low, high}
          * pairs.
          */
@@ -1050,6 +1071,8 @@ private:
         taddr base_addr;
         section_offset pos;
         rangelist::entry entry;
+
+        taddr read_indexed_address(uint64_t index) const;
 };
 
 //////////////////////////////////////////////////////////////////
@@ -1079,7 +1102,7 @@ public:
          */
         line_table(const std::shared_ptr<section> &sec, section_offset offset,
                    unsigned cu_addr_size, const std::string &cu_comp_dir,
-                   const std::string &cu_name);
+                   const std::string &cu_name, const dwarf *file = nullptr);
 
         /**
          * Construct an invalid, empty line table.

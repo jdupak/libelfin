@@ -213,6 +213,14 @@ enum class DW_AT
         enum_class           = 0x6d, // flag
         linkage_name         = 0x6e, // string
 
+        // DWARF 5
+        str_offsets_base     = 0x72, // sec_offset
+        addr_base            = 0x73, // sec_offset
+        rnglists_base        = 0x74, // sec_offset
+        dwo_name             = 0x76, // string
+        call_all_calls       = 0x7a, // flag
+        loclists_base        = 0x8c, // sec_offset
+
         lo_user              = 0x2000,
         hi_user              = 0x3fff,
 };
@@ -251,6 +259,26 @@ enum class DW_FORM
         exprloc      = 0x18,    // exprloc
         flag_present = 0x19,    // flag
         ref_sig8     = 0x20,    // reference
+
+        // DWARF 5 (Section 7.5.4, Table 7.5)
+        strx           = 0x1a,  // string (indexed via .debug_str_offsets)
+        addrx          = 0x1b,  // address (indexed via .debug_addr)
+        ref_sup4       = 0x1c,  // reference (supplementary object file, 4 bytes)
+        strp_sup       = 0x1d,  // string (supplementary object file)
+        data16         = 0x1e,  // constant (16 bytes, e.g., MD5 hash)
+        line_strp      = 0x1f,  // string (offset into .debug_line_str)
+        implicit_const = 0x21,  // constant (value in abbrev, not DIE)
+        loclistx       = 0x22,  // loclist (indexed)
+        rnglistx       = 0x23,  // rnglist (indexed)
+        ref_sup8       = 0x24,  // reference (supplementary object file, 8 bytes)
+        strx1          = 0x25,  // string (indexed, 1-byte index)
+        strx2          = 0x26,  // string (indexed, 2-byte index)
+        strx3          = 0x27,  // string (indexed, 3-byte index)
+        strx4          = 0x28,  // string (indexed, 4-byte index)
+        addrx1         = 0x29,  // address (indexed, 1-byte index)
+        addrx2         = 0x2a,  // address (indexed, 2-byte index)
+        addrx3         = 0x2b,  // address (indexed, 3-byte index)
+        addrx4         = 0x2c,  // address (indexed, 4-byte index)
 };
 
 std::string
@@ -559,6 +587,35 @@ enum class DW_LNE
 
 std::string
 to_string(DW_LNE v);
+
+// Line number content type encodings (DWARF5 Section 6.2.4.1, Table 7.27)
+enum class DW_LNCT
+{
+        path            = 0x0001,  // null-terminated path string
+        directory_index = 0x0002,  // index into directories
+        timestamp       = 0x0003,  // file modification time
+        size            = 0x0004,  // file size in bytes
+        md5             = 0x0005,  // MD5 digest of file contents
+        lo_user         = 0x2000,
+        hi_user         = 0x3fff,
+};
+
+std::string to_string(DW_LNCT v);
+
+// Range list entry encodings (DWARF5 Section 7.28, Table 7.31)
+enum class DW_RLE
+{
+        end_of_list     = 0x00,
+        base_addressx   = 0x01,
+        startx_endx     = 0x02,
+        startx_length   = 0x03,
+        offset_pair     = 0x04,
+        base_address    = 0x05,
+        start_end       = 0x06,
+        start_length    = 0x07,
+};
+
+std::string to_string(DW_RLE v);
 
 DWARFPP_END_NAMESPACE
 

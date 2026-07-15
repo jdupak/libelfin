@@ -13,6 +13,11 @@ resolve_type(DW_AT name, DW_FORM form)
 {
         switch (form) {
         case DW_FORM::addr:
+        case DW_FORM::addrx:      // DWARF5 - indexed address
+        case DW_FORM::addrx1:     // DWARF5
+        case DW_FORM::addrx2:     // DWARF5
+        case DW_FORM::addrx3:     // DWARF5
+        case DW_FORM::addrx4:     // DWARF5
                 return value::type::address;
 
         case DW_FORM::block:
@@ -78,10 +83,12 @@ resolve_type(DW_AT name, DW_FORM form)
                 }
         case DW_FORM::data1:
         case DW_FORM::data2:
+        case DW_FORM::data16:     // DWARF5 - 16 byte constant
                 return value::type::constant;
         case DW_FORM::udata:
                 return value::type::uconstant;
         case DW_FORM::sdata:
+        case DW_FORM::implicit_const:  // DWARF5 - value stored in abbrev
                 return value::type::sconstant;
 
         case DW_FORM::exprloc:
@@ -98,11 +105,26 @@ resolve_type(DW_AT name, DW_FORM form)
         case DW_FORM::ref_addr:
         case DW_FORM::ref_sig8:
         case DW_FORM::ref_udata:
+        case DW_FORM::ref_sup4:   // DWARF5
+        case DW_FORM::ref_sup8:   // DWARF5
                 return value::type::reference;
 
         case DW_FORM::string:
         case DW_FORM::strp:
+        case DW_FORM::line_strp:  // DWARF5
+        case DW_FORM::strp_sup:   // DWARF5
+        case DW_FORM::strx:       // DWARF5
+        case DW_FORM::strx1:      // DWARF5
+        case DW_FORM::strx2:      // DWARF5
+        case DW_FORM::strx3:      // DWARF5
+        case DW_FORM::strx4:      // DWARF5
                 return value::type::string;
+
+        case DW_FORM::loclistx:   // DWARF5
+                return value::type::loclist;
+
+        case DW_FORM::rnglistx:   // DWARF5
+                return value::type::rangelist;
 
         case DW_FORM::indirect:
                 // There's nothing meaningful we can do
@@ -133,6 +155,12 @@ resolve_type(DW_AT name, DW_FORM form)
                 case DW_AT::ranges:
                         return value::type::rangelist;
 
+                case DW_AT::str_offsets_base:
+                case DW_AT::addr_base:
+                case DW_AT::rnglists_base:
+                case DW_AT::loclists_base:
+                        return value::type::sec_offset;
+
                 default: {
                         if(DW_AT::lo_user <= name && name <= DW_AT::hi_user) {
                                 //HACK: ignore vendor extensions
@@ -146,8 +174,8 @@ resolve_type(DW_AT name, DW_FORM form)
         throw format_error("unknown attribute form " + to_string(form));
 }
 
-attribute_spec::attribute_spec(DW_AT name, DW_FORM form)
-        : name(name), form(form), type(resolve_type(name, form))
+attribute_spec::attribute_spec(DW_AT name, DW_FORM form, int64_t val)
+        : name(name), form(form), type(resolve_type(name, form)), val(val)
 {
 }
 
@@ -168,7 +196,13 @@ abbrev_entry::read(cursor *cur)
                 DW_FORM form = (DW_FORM)cur->uleb128();
                 if (name == (DW_AT)0 && form == (DW_FORM)0)
                         break;
-                attributes.push_back(attribute_spec(name, form));
+
+                // DWARF5: implicit_const stores value in abbreviation, not DIE
+                int64_t val = 0;
+                if (form == DW_FORM::implicit_const) {
+                        val = cur->sleb128();
+                }
+                attributes.push_back(attribute_spec(name, form, val));
         }
         attributes.shrink_to_fit();
         return true;

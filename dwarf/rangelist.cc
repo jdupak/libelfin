@@ -10,9 +10,19 @@ DWARFPP_BEGIN_NAMESPACE
 
 rangelist::rangelist(const std::shared_ptr<section> &sec, section_offset off,
                      unsigned cu_addr_size, taddr cu_low_pc)
+        : rangelist(sec, off, cu_addr_size, cu_low_pc, nullptr, 0)
+{
+}
+
+rangelist::rangelist(const std::shared_ptr<section> &sec, section_offset off,
+                     unsigned cu_addr_size, taddr cu_low_pc,
+                     const std::shared_ptr<section> &addr_sec,
+                     section_offset addr_base)
         : sec(sec->slice(off, ~0, format::unknown, cu_addr_size)),
           base_addr(cu_low_pc)
 {
+        this->sec->addr_sec = addr_sec;
+        this->sec->addr_base = addr_base;
 }
 
 rangelist::rangelist(const initializer_list<pair<taddr, taddr> > &ranges)
@@ -63,9 +73,89 @@ rangelist::iterator::iterator(const std::shared_ptr<section> &sec, taddr base_ad
         ++(*this);
 }
 
+taddr
+rangelist::iterator::read_indexed_address(uint64_t index) const
+{
+        if (!sec->addr_sec)
+                throw format_error(
+                        "indexed range-list address used without .debug_addr");
+        if (sec->addr_sec->segment_selector_size != 0)
+                throw format_error(
+                        "segmented .debug_addr tables are not supported");
+        if (sec->addr_sec->addr_size == 0 ||
+            sec->addr_base > sec->addr_sec->size() ||
+            index >= (sec->addr_sec->size() - sec->addr_base) /
+                             sec->addr_sec->addr_size)
+                throw format_error("range-list address index out of bounds");
+
+        cursor cur(
+                sec->addr_sec,
+                sec->addr_base + index * sec->addr_sec->addr_size);
+        return cur.address();
+}
+
 rangelist::iterator &
 rangelist::iterator::operator++()
 {
+        if (sec->type == section_type::rnglists) {
+                if (sec->segment_selector_size != 0)
+                        throw format_error(
+                                "segmented range lists are not supported");
+
+                // DWARF5 Section 2.17.3
+                cursor cur(sec, pos);
+                while (true) {
+                        auto opcode = (DW_RLE)cur.fixed<ubyte>();
+                        switch (opcode) {
+                        case DW_RLE::end_of_list:
+                                sec.reset();
+                                pos = 0;
+                                return *this;
+
+                        case DW_RLE::base_addressx:
+                                base_addr = read_indexed_address(cur.uleb128());
+                                break;
+
+                        case DW_RLE::startx_endx:
+                                entry.low = read_indexed_address(cur.uleb128());
+                                entry.high = read_indexed_address(cur.uleb128());
+                                pos = cur.get_section_offset();
+                                return *this;
+
+                        case DW_RLE::startx_length:
+                                entry.low = read_indexed_address(cur.uleb128());
+                                entry.high = entry.low + cur.uleb128();
+                                pos = cur.get_section_offset();
+                                return *this;
+
+                        case DW_RLE::offset_pair:
+                                entry.low = base_addr + cur.uleb128();
+                                entry.high = base_addr + cur.uleb128();
+                                pos = cur.get_section_offset();
+                                return *this;
+
+                        case DW_RLE::base_address:
+                                base_addr = cur.address();
+                                break;
+
+                        case DW_RLE::start_end:
+                                entry.low = cur.address();
+                                entry.high = cur.address();
+                                pos = cur.get_section_offset();
+                                return *this;
+
+                        case DW_RLE::start_length:
+                                entry.low = cur.address();
+                                entry.high = entry.low + cur.uleb128();
+                                pos = cur.get_section_offset();
+                                return *this;
+
+                        default:
+                                throw format_error("unknown DW_RLE opcode " + std::to_string((int)opcode));
+                        }
+                }
+        }
+
         // DWARF4 section 2.17.3
         taddr largest_offset = ~(taddr)0;
         if (sec->addr_size < sizeof(taddr))

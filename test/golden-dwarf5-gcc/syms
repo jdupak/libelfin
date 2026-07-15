@@ -1,0 +1,33 @@
+Symbol table '.dynsym':
+   Num: Value            Size  Type    Binding Index Name
+     0: 0000000000000000     0 notype  local   undef 
+     1: 0000000000000000     0 func    global  undef __libc_start_main
+     2: 0000000000000000     0 notype  weak    undef _ITM_deregisterTMCloneTable
+     3: 0000000000000000     0 notype  weak    undef __gmon_start__
+     4: 0000000000000000     0 notype  weak    undef _ITM_registerTMCloneTable
+     5: 0000000000000000     0 func    weak    undef __cxa_finalize
+Symbol table '.symtab':
+   Num: Value            Size  Type    Binding Index Name
+     0: 0000000000000000     0 notype  local   undef 
+     1: 0000000000000000     0 file    local     abs minimal.c
+     2: 0000000000000000     0 file    local     abs 
+     3: 0000000000003e20     0 object  local      19 _DYNAMIC
+     4: 0000000000002004     0 notype  local      14 __GNU_EH_FRAME_HDR
+     5: 0000000000003fe8     0 object  local      21 _GLOBAL_OFFSET_TABLE_
+     6: 0000000000000000     0 func    global  undef __libc_start_main@GLIBC_2.34
+     7: 0000000000000000     0 notype  weak    undef _ITM_deregisterTMCloneTable
+     8: 0000000000004000     0 notype  weak       22 data_start
+     9: 0000000000004010     0 notype  global     22 _edata
+    10: 0000000000001124     0 func    global     12 _fini
+    11: 0000000000004000     0 notype  global     22 __data_start
+    12: 0000000000000000     0 notype  weak    undef __gmon_start__
+    13: 0000000000004008     0 object  global     22 __dso_handle
+    14: 0000000000002000     4 object  global     13 _IO_stdin_used
+    15: 0000000000004018     0 notype  global     23 _end
+    16: 0000000000001020    38 func    global     11 _start
+    17: 0000000000004010     0 notype  global     23 __bss_start
+    18: 0000000000001119    11 func    global     11 main
+    19: 0000000000004010     0 object  global     22 __TMC_END__
+    20: 0000000000000000     0 notype  weak    undef _ITM_registerTMCloneTable
+    21: 0000000000000000     0 func    weak    undef __cxa_finalize@GLIBC_2.2.5
+    22: 0000000000001000     0 func    global     10 _init

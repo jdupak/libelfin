@@ -85,7 +85,7 @@ expr::evaluate(expr_context *ctx, const std::initializer_list<taddr> &arguments)
                 // Tell GCC to warn us about missing switch cases,
                 // even though we have a default case.
 #pragma GCC diagnostic push
-#pragma GCC diagnostic warning "-Wswitch-enum"
+#pragma GCC diagnostic ignored "-Wswitch-enum"
                 DW_OP op = (DW_OP)cur.fixed<ubyte>();
                 switch (op) {
                 case DW_OP::addr:

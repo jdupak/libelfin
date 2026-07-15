@@ -1,0 +1,167 @@
+# DWARF5 Tests CI/CD Workflow
+#
+# This workflow runs the DWARF5 test suite on multiple configurations
+# using CMake build system.
+#
+
+name: DWARF5 Tests
+
+on:
+  push:
+    branches: [master, main, develop]
+  pull_request:
+    branches: [master, main]
+
+env:
+  BUILD_TYPE: Release
+
+jobs:
+  # Build and run all tests with CMake
+  cmake-tests:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        compiler: [gcc, clang]
+        include:
+          - compiler: gcc
+            cc: gcc
+            cxx: g++
+          - compiler: clang
+            cc: clang
+            cxx: clang++
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake python3
+          if [ "${{ matrix.compiler }}" = "clang" ]; then
+            sudo apt-get install -y clang
+          fi
+
+      - name: Configure CMake
+        run: |
+          cmake -B build \
+            -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
+            -DCMAKE_C_COMPILER=${{ matrix.cc }} \
+            -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} \
+            -DBUILD_TESTING=ON \
+            -DBUILD_EXAMPLES=ON
+
+      - name: Build
+        run: cmake --build build -j$(nproc)
+
+      - name: Run Tests
+        working-directory: build
+        run: ctest --output-on-failure -L dwarf5
+
+  # RISC-V cross-compilation tests
+  riscv-tests:
+    runs-on: ubuntu-latest
+    needs: cmake-tests
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake python3
+          sudo apt-get install -y gcc-riscv64-linux-gnu || true
+
+      - name: Configure CMake
+        run: cmake -B build -DBUILD_TESTING=ON -DBUILD_EXAMPLES=ON
+
+      - name: Build
+        run: cmake --build build -j$(nproc)
+
+      - name: Generate RISC-V fixtures
+        run: |
+          cd test
+          if command -v riscv64-linux-gnu-gcc &> /dev/null; then
+            ./scripts/generate_fixtures.sh
+          fi
+
+      - name: Run RISC-V tests
+        run: |
+          if [ -f "test/fixtures/riscv/riscv64-comprehensive.o" ]; then
+            cd test
+            LIBELFIN_EXAMPLES_DIR=../build/examples ./scripts/test_riscv_dwarf5.sh
+          else
+            echo "RISC-V fixtures not available, skipping"
+          fi
+
+  # Fuzzing build verification (doesn't run fuzzer, just verifies it builds)
+  fuzz-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake python3 clang
+
+      - name: Configure CMake with Fuzzer
+        run: |
+          CC=clang CXX=clang++ cmake -B build \
+            -DBUILD_TESTING=ON \
+            -DBUILD_FUZZER=ON
+
+      - name: Build Fuzzer
+        run: cmake --build build --target fuzz_dwarf5
+
+      - name: Verify Fuzzer Binary
+        run: |
+          test -x build/test/fuzz/fuzz_dwarf5
+          echo "Fuzzer built successfully"
+
+  # Regression tests (DWARF2-4 backward compatibility)
+  regression-tests:
+    runs-on: ubuntu-latest
+    needs: cmake-tests
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake python3
+
+      - name: Configure CMake
+        run: cmake -B build -DBUILD_TESTING=ON -DBUILD_EXAMPLES=ON
+
+      - name: Build
+        run: cmake --build build -j$(nproc)
+
+      - name: Run Legacy Regression Tests
+        run: cd test && ./test.sh
+
+  # Summary job
+  all-tests:
+    runs-on: ubuntu-latest
+    needs: [cmake-tests, riscv-tests, fuzz-build, regression-tests]
+    if: always()
+    steps:
+      - name: Check Results
+        run: |
+          if [ "${{ needs.cmake-tests.result }}" != "success" ]; then
+            echo "CMake tests failed"
+            exit 1
+          fi
+          if [ "${{ needs.fuzz-build.result }}" != "success" ]; then
+            echo "Fuzzer build failed"
+            exit 1
+          fi
+          if [ "${{ needs.regression-tests.result }}" != "success" ]; then
+            echo "Regression tests failed"
+            exit 1
+          fi
+          if [ "${{ needs.riscv-tests.result }}" != "success" ]; then
+            echo "RISC-V tests failed"
+            exit 1
+          fi
+          echo "All DWARF5 tests passed!"

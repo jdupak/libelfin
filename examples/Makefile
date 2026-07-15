@@ -1,16 +1,21 @@
 CXXFLAGS+=-g -O2 -Werror
-override CXXFLAGS+=-std=c++0x -Wall
+override CXXFLAGS+=-std=c++14 -Wall
 
 CLEAN :=
 
 all: dump-sections dump-segments dump-syms dump-tree dump-lines find-pc
 
-# Find libs
-export PKG_CONFIG_PATH=../elf:../dwarf
-CPPFLAGS+=$$(pkg-config --cflags libelf++ libdwarf++)
+# Find headers and libraries in the source tree.
+CPPFLAGS+=-I../elf -I../dwarf
 # Statically link against our libs to keep the example binaries simple
 # and dependencies correct.
 LIBS=../dwarf/libdwarf++.a ../elf/libelf++.a
+
+../dwarf/libdwarf++.a:
+	$(MAKE) -C ../dwarf
+
+../elf/libelf++.a:
+	$(MAKE) -C ../elf
 
 # Dependencies
 CPPFLAGS+=-MD -MP -MF .$@.d

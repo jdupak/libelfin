@@ -1,0 +1,16 @@
+# Test binaries (built by CMake or Make)
+unit/test_*
+!unit/test_*.cc
+integration/test_*
+!integration/test_*.cc
+
+# Object files
+*.o
+!fixtures/**/*.o
+
+# Fuzz artifacts (see fuzz/.gitignore for details)
+fuzz/fuzz_dwarf5
+fuzz/fuzz_dwarf5_standalone
+
+# Fuzzer crash and slow-unit artifacts
+slow-unit-*

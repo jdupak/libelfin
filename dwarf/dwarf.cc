@@ -122,7 +122,7 @@ dwarf::get_section(section_type type) const
         if (!data)
                 throw format_error(std::string(elf::section_type_to_name(type))
                                    + " section missing");
-        m->sections[type] = std::make_shared<section>(section_type::str, data, size, m->sec_info->ord);
+        m->sections[type] = std::make_shared<section>(type, data, size, m->sec_info->ord);
         return m->sections[type];
 }
 
@@ -138,6 +138,7 @@ struct unit::impl
         const dwarf file;
         const section_offset offset;
         const std::shared_ptr<section> subsec;
+        const uhalf version;
         const section_offset debug_abbrev_offset;
         const section_offset root_offset;
 
@@ -160,9 +161,11 @@ struct unit::impl
 
         impl(const dwarf &file, section_offset offset,
              const std::shared_ptr<section> &subsec,
-             section_offset debug_abbrev_offset, section_offset root_offset,
+             uhalf version, section_offset debug_abbrev_offset,
+             section_offset root_offset,
              uint64_t type_signature = 0, section_offset type_offset = 0)
                 : file(file), offset(offset), subsec(subsec),
+                  version(version),
                   debug_abbrev_offset(debug_abbrev_offset),
                   root_offset(root_offset), type_signature(type_signature),
                   type_offset(type_offset), have_abbrevs(false) { }
@@ -184,6 +187,12 @@ section_offset
 unit::get_section_offset() const
 {
         return m->offset;
+}
+
+uhalf
+unit::get_version() const
+{
+        return m->version;
 }
 
 const die&
@@ -254,7 +263,7 @@ unit::impl::force_abbrevs()
                 // Move the map into the vector
                 abbrevs_vec.resize(highest + 1);
                 for (auto &entry : abbrevs_map)
-                        abbrevs_vec[entry.first] = move(entry.second);
+                        abbrevs_vec[entry.first] = std::move(entry.second);
                 abbrevs_map.clear();
         }
 
@@ -273,14 +282,24 @@ compilation_unit::compilation_unit(const dwarf &file, section_offset offset)
         cursor sub(subsec);
         sub.skip_initial_length();
         uhalf version = sub.fixed<uhalf>();
-        if (version < 2 || version > 4)
+        if (version < 2 || version > 5)
                 throw format_error("unknown compilation unit version " + std::to_string(version));
-        // .debug_abbrev-relative offset of this unit's abbrevs
-        section_offset debug_abbrev_offset = sub.offset();
-        ubyte address_size = sub.fixed<ubyte>();
-        subsec->addr_size = address_size;
 
-        m = make_shared<impl>(file, offset, subsec, debug_abbrev_offset,
+        section_offset debug_abbrev_offset;
+        if (version == 5) {
+                // DWARF5 header: [length][version][unit_type][addr_size][abbrev_offset]
+                // (Section 7.5.1.1)
+                sub.fixed<ubyte>();  // unit_type (DW_UT_compile, etc.) - ignored for now
+                subsec->addr_size = sub.fixed<ubyte>();
+                debug_abbrev_offset = sub.offset();
+        } else {
+                // DWARF2-4 header: [length][version][abbrev_offset][addr_size]
+                debug_abbrev_offset = sub.offset();
+                subsec->addr_size = sub.fixed<ubyte>();
+        }
+
+        m = make_shared<impl>(file, offset, subsec, version,
+                              debug_abbrev_offset,
                               sub.get_section_offset());
 }
 
@@ -300,10 +319,17 @@ compilation_unit::get_line_table() const
                 }
 
                 auto comp_dir = d.has(DW_AT::comp_dir) ? at_comp_dir(d) : "";
-                
-                m->lt = line_table(sec, d[DW_AT::stmt_list].as_sec_offset(),
-                                   m->subsec->addr_size, comp_dir,
-                                   at_name(d));
+
+                // Graceful degradation: valid DWARF may contain unsupported
+                // line-table opcodes/forms. Treat failures as "no line table"
+                // instead of aborting the entire parse.
+                try {
+                        m->lt = line_table(sec, d[DW_AT::stmt_list].as_sec_offset(),
+                                           m->subsec->addr_size, comp_dir,
+                                           at_name(d), &m->file);
+                } catch (std::exception &e) {
+                        goto done;
+                }
         }
 done:
         return m->lt;
@@ -330,7 +356,8 @@ type_unit::type_unit(const dwarf &file, section_offset offset)
         uint64_t type_signature = sub.fixed<uint64_t>();
         section_offset type_offset = sub.offset();
 
-        m = make_shared<impl>(file, offset, subsec, debug_abbrev_offset,
+        m = make_shared<impl>(file, offset, subsec, version,
+                              debug_abbrev_offset,
                               sub.get_section_offset(), type_signature,
                               type_offset);
 }

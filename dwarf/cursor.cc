@@ -48,6 +48,8 @@ cursor::subsection()
         } else {
                 throw format_error("initial length has reserved value");
         }
+        if (length > static_cast<section_length>(sec->end - begin))
+                underflow();
         pos = begin + length;
         return make_shared<section>(sec->type, begin, length, sec->ord, fmt);
 }
@@ -105,6 +107,35 @@ cursor::cstr(size_t *size_out)
         return p;
 }
 
+const char *
+dwarf_cursor::cstr(DW_FORM form)
+{
+        switch (form) {
+        case DW_FORM::string:
+                return cstr();
+
+        case DW_FORM::strp:
+                return cursor(m_dwarf.get_section(section_type::str), offset()).pos;
+
+        case DW_FORM::line_strp:  // DWARF5
+                return cursor(m_dwarf.get_section(section_type::line_str), offset()).pos;
+
+        // Indexed string forms - NOT implemented (require .debug_str_offsets)
+        case DW_FORM::strp_sup:
+        case DW_FORM::strx:
+        case DW_FORM::strx1:
+        case DW_FORM::strx2:
+        case DW_FORM::strx3:
+        case DW_FORM::strx4:
+                throw value_type_mismatch(
+                        "indexed string forms not implemented: " + to_string(form) +
+                        " (requires .debug_str_offsets section support)");
+
+        default:
+                throw value_type_mismatch("cannot read " + to_string(form) + " as string");
+        }
+}
+
 void
 cursor::skip_form(DW_FORM form)
 {
@@ -112,12 +143,17 @@ cursor::skip_form(DW_FORM form)
 
         // Section 7.5.4
         switch (form) {
+        // Address forms - size depends on address_size
         case DW_FORM::addr:
                 pos += sec->addr_size;
                 break;
+
+        // Offset-size forms - size depends on DWARF format (32 vs 64 bit)
         case DW_FORM::sec_offset:
         case DW_FORM::ref_addr:
         case DW_FORM::strp:
+        case DW_FORM::line_strp:    // DWARF5
+        case DW_FORM::strp_sup:     // DWARF5
                 switch (sec->fmt) {
                 case format::dwarf32:
                         pos += 4;
@@ -130,7 +166,7 @@ cursor::skip_form(DW_FORM form)
                 }
                 break;
 
-                // size+data forms
+        // Size+data forms (block with explicit length prefix)
         case DW_FORM::block1:
                 tmp = fixed<ubyte>();
                 pos += tmp;
@@ -149,41 +185,77 @@ cursor::skip_form(DW_FORM form)
                 pos += tmp;
                 break;
 
-                // fixed-length forms
+        // Fixed-length forms (0 bytes)
         case DW_FORM::flag_present:
+        case DW_FORM::implicit_const:  // DWARF5: value in abbrev, not DIE!
                 break;
+
+        // Fixed-length forms (1 byte)
         case DW_FORM::flag:
         case DW_FORM::data1:
         case DW_FORM::ref1:
+        case DW_FORM::strx1:    // DWARF5
+        case DW_FORM::addrx1:   // DWARF5
                 pos += 1;
                 break;
+
+        // Fixed-length forms (2 bytes)
         case DW_FORM::data2:
         case DW_FORM::ref2:
+        case DW_FORM::strx2:    // DWARF5
+        case DW_FORM::addrx2:   // DWARF5
                 pos += 2;
                 break;
+
+        // Fixed-length forms (3 bytes)
+        case DW_FORM::strx3:    // DWARF5
+        case DW_FORM::addrx3:   // DWARF5
+                pos += 3;
+                break;
+
+        // Fixed-length forms (4 bytes)
         case DW_FORM::data4:
         case DW_FORM::ref4:
+        case DW_FORM::strx4:    // DWARF5
+        case DW_FORM::addrx4:   // DWARF5
+        case DW_FORM::ref_sup4: // DWARF5
                 pos += 4;
                 break;
+
+        // Fixed-length forms (8 bytes)
         case DW_FORM::data8:
+        case DW_FORM::ref8:
         case DW_FORM::ref_sig8:
+        case DW_FORM::ref_sup8: // DWARF5
                 pos += 8;
                 break;
 
-                // variable-length forms
+        // Fixed-length forms (16 bytes)
+        case DW_FORM::data16:   // DWARF5
+                pos += 16;
+                break;
+
+        // Variable-length forms (ULEB128)
         case DW_FORM::sdata:
         case DW_FORM::udata:
         case DW_FORM::ref_udata:
+        case DW_FORM::strx:     // DWARF5
+        case DW_FORM::addrx:    // DWARF5
+        case DW_FORM::loclistx: // DWARF5
+        case DW_FORM::rnglistx: // DWARF5
                 while (pos < sec->end && (*(uint8_t*)pos & 0x80))
                         pos++;
                 pos++;
                 break;
+
+        // Null-terminated string
         case DW_FORM::string:
                 while (pos < sec->end && *pos)
                         pos++;
                 pos++;
                 break;
 
+        // Indirect form - read actual form from stream
         case DW_FORM::indirect:
                 skip_form((DW_FORM)uleb128());
                 break;

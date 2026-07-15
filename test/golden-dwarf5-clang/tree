@@ -1,0 +1,24 @@
+--- <0>
+<c> DW_TAG_compile_unit
+      DW_AT_producer clang version 21.1.4
+      DW_AT_language 0x1d
+      DW_AT_name minimal.c
+      DW_AT_str_offsets_base <sec_offset 0x8>
+      DW_AT_stmt_list <line 0x0>
+      DW_AT_comp_dir /data/Dev/comparch/qtrvsim_project/QtRvSim/external/libelfin/test/fixtures/dwarf5
+      DW_AT_low_pc 0x1120
+      DW_AT_high_pc 0xf
+      DW_AT_addr_base <sec_offset 0x8>
+ <23> DW_TAG_subprogram
+       DW_AT_low_pc 0x1120
+       DW_AT_high_pc 0xf
+       DW_AT_frame_base <exprloc>
+       DW_AT_name main
+       DW_AT_decl_file 0x0
+       DW_AT_decl_line 0x1
+       DW_AT_type <0x32>
+       DW_AT_external true
+ <32> DW_TAG_base_type
+       DW_AT_name int
+       DW_AT_encoding 0x5
+       DW_AT_byte_size 0x4

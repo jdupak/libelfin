@@ -1,0 +1,20 @@
+# Fuzzer binaries (built locally)
+fuzz_dwarf5
+fuzz_dwarf5_standalone
+*.o
+
+# Fuzzer-generated corpus files (binary hashes)
+# Keep only README.md and seed files
+corpus/*
+!corpus/README.md
+!corpus/.gitkeep
+
+# Crash/hang artifacts
+crash-*
+leak-*
+timeout-*
+slow-unit-*
+oom-*
+
+# libFuzzer artifacts
+.fuse_hidden*
